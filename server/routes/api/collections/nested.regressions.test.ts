@@ -230,3 +230,119 @@ describe("nested collection concurrency", () => {
     ]);
   });
 });
+
+describe("nested collection managers", () => {
+  /**
+   * Builds a private parent managed by a member who is not an admin, and a
+   * child nested under it whose only manager is inherited from the parent.
+   */
+  async function buildInheritedManager() {
+    const admin = await buildAdmin();
+    const manager = await buildUser({ teamId: admin.teamId });
+    const parent = await buildCollection({
+      teamId: admin.teamId,
+      userId: admin.id,
+      permission: null,
+    });
+    await server.post("/api/collections.add_user", admin, {
+      body: {
+        id: parent.id,
+        userId: manager.id,
+        permission: CollectionPermission.Admin,
+      },
+    });
+    const child = await buildCollection({
+      teamId: admin.teamId,
+      userId: admin.id,
+      permission: null,
+    });
+    await server.post("/api/collections.move", admin, {
+      body: { id: child.id, parentCollectionId: parent.id },
+    });
+    // The direct manager of the child can leave, the inherited ones remain.
+    const res = await server.post("/api/collections.remove_user", admin, {
+      body: { id: child.id, userId: admin.id },
+    });
+    expect(res.status).toEqual(200);
+    return { admin, manager, parent, child };
+  }
+
+  async function directManagers(collection: Collection) {
+    return UserMembership.findAll({
+      where: {
+        collectionId: collection.id,
+        permission: CollectionPermission.Admin,
+        sourceId: null,
+      },
+    });
+  }
+
+  it("should make the actor a manager when moving to the top level leaves none", async () => {
+    const { admin, child } = await buildInheritedManager();
+
+    const res = await server.post("/api/collections.move", admin, {
+      body: { id: child.id, parentCollectionId: null },
+    });
+    expect(res.status).toEqual(200);
+
+    const managers = await directManagers(child);
+    expect(managers.map((m) => m.userId)).toEqual([admin.id]);
+    // The actor added themselves, so no notification is sent for it.
+    expect(await lastEvent("collections.add_user", child)).toMatchObject({
+      userId: admin.id,
+      actorId: admin.id,
+      data: { isNew: true },
+    });
+  });
+
+  it("should make the actor a manager when archiving the parent leaves none", async () => {
+    const { manager, parent, child } = await buildInheritedManager();
+
+    const res = await server.post("/api/collections.archive", manager, {
+      body: { id: parent.id },
+    });
+    expect(res.status).toEqual(200);
+
+    const managers = await directManagers(child);
+    expect(managers.map((m) => m.userId)).toEqual([manager.id]);
+    expect(await canRead(manager, child.id)).toEqual(200);
+  });
+
+  it("should keep an inherited manager when there is no actor", async () => {
+    const { manager, child } = await buildInheritedManager();
+    const collection = await Collection.findByPk(child.id, {
+      rejectOnEmpty: true,
+    });
+
+    await sequelize.transaction((transaction) =>
+      collectionNester({ transaction }, collection, null)
+    );
+
+    const managers = await directManagers(child);
+    expect(managers.map((m) => m.userId)).toEqual([manager.id]);
+  });
+
+  it("should not add a manager when a direct one remains", async () => {
+    const { admin, parent, child } = await buildNested();
+    const member = await buildUser({ teamId: admin.teamId });
+    await server.post("/api/collections.add_user", admin, {
+      body: {
+        id: parent.id,
+        userId: member.id,
+        permission: CollectionPermission.Admin,
+      },
+    });
+
+    await server.post("/api/collections.move", admin, {
+      body: { id: child.id, parentCollectionId: null },
+    });
+
+    const managers = await directManagers(child);
+    expect(managers.map((m) => m.userId)).toEqual([admin.id]);
+    expect(
+      await UserMembership.count({
+        where: { collectionId: child.id, userId: member.id },
+      })
+    ).toEqual(0);
+  });
+});

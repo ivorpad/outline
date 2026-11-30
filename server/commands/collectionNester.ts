@@ -1,6 +1,9 @@
-import type { Transaction } from "sequelize";
+import { Op, type Transaction } from "sequelize";
+import { CollectionPermission } from "@shared/types";
 import { ValidationError } from "@server/errors";
 import Collection from "@server/models/Collection";
+import GroupMembership from "@server/models/GroupMembership";
+import UserMembership from "@server/models/UserMembership";
 import {
   INHERITED_SYNC,
   MAX_NESTING_DEPTH,
@@ -36,6 +39,27 @@ export async function detachNestedCollections(
 }
 
 async function detach(context: NestingContext, collection: Collection) {
+  const { transaction } = context;
+  const actor = context.auth?.user;
+
+  // Taken before the locks of removeInheritedMemberships, in the same order
+  // as collections.add_user, see lockMembershipsOf.
+  const actorMembership = actor
+    ? transaction
+      ? await UserMembership.findOneForUpdate(
+          { userId: actor.id, collectionId: collection.id },
+          { transaction }
+        )
+      : await UserMembership.findOne({
+          where: {
+            userId: actor.id,
+            collectionId: collection.id,
+            sourceId: null,
+          },
+        })
+    : null;
+  const hadManager = await hasManager(collection, transaction);
+
   collection.parentCollectionId = null;
   const flags: SaveFlags = { [INHERITED_SYNC]: true };
   await collection.save({
@@ -44,10 +68,120 @@ async function detach(context: NestingContext, collection: Collection) {
     event: { name: "move", publish: true },
   } as Parameters<Collection["save"]>[0]);
 
+  // Without an actor to hand the collection to, an inherited manager stays.
+  if (hadManager && !actor) {
+    await keepInheritedManager(collection, transaction);
+  }
+
   await removeInheritedMemberships(context, collection);
+
+  if (hadManager && actor && !(await hasManager(collection, transaction))) {
+    await grantManager(context, collection, actor.id, actorMembership);
+  }
+
   // Collections nested under this one copied the memberships that were just
   // removed, so they are brought back in step.
   await syncNestedCollections(context, collection.id);
+}
+
+/**
+ * Returns whether a user or group can manage a collection through a
+ * membership on it, direct or inherited.
+ *
+ * @param collection the collection.
+ * @param transaction the transaction to read in.
+ * @param direct only count memberships that were added to it directly.
+ * @returns a promise that resolves to true if there is a manager.
+ */
+async function hasManager(
+  collection: Collection,
+  transaction: Transaction | null | undefined,
+  direct = false
+): Promise<boolean> {
+  const where = {
+    collectionId: collection.id,
+    permission: CollectionPermission.Admin,
+    ...(direct ? { sourceId: null } : {}),
+  };
+  const [users, groups] = await Promise.all([
+    UserMembership.count({ where, transaction }),
+    GroupMembership.count({ where, transaction }),
+  ]);
+  return users + groups > 0;
+}
+
+/**
+ * Turns one inherited manager of a collection into a direct one when it has
+ * no direct manager, so that removing the inherited memberships leaves it
+ * with a manager. Used when no actor is known.
+ *
+ * @param collection the collection that is moved to the top level.
+ * @param transaction the transaction to write in.
+ */
+async function keepInheritedManager(
+  collection: Collection,
+  transaction: Transaction | null | undefined
+) {
+  if (await hasManager(collection, transaction, true)) {
+    return;
+  }
+
+  const where = {
+    collectionId: collection.id,
+    permission: CollectionPermission.Admin,
+    sourceId: { [Op.ne]: null },
+  };
+  const copy =
+    (await UserMembership.findOne({
+      where,
+      order: [["createdAt", "ASC"]],
+      transaction,
+    })) ??
+    (await GroupMembership.findOne({
+      where,
+      order: [["createdAt", "ASC"]],
+      transaction,
+    }));
+  if (!copy) {
+    return;
+  }
+
+  // The access does not change, so there is nothing to publish.
+  copy.sourceId = null;
+  await copy.save({ transaction, hooks: false });
+}
+
+/**
+ * Makes the actor a manager of a collection that has none left.
+ *
+ * @param context the context of the hook or the request.
+ * @param collection the collection that is moved to the top level.
+ * @param userId the id of the actor.
+ * @param membership the direct membership of the actor, if any.
+ */
+async function grantManager(
+  context: NestingContext,
+  collection: Collection,
+  userId: string,
+  membership: UserMembership | null
+) {
+  // Saved with hooks, so that the events update the cache and websocket
+  // rooms. No notification is sent as the actor added themselves.
+  if (membership) {
+    membership.permission = CollectionPermission.Admin;
+    await membership.save(pick(context));
+    return;
+  }
+
+  await UserMembership.create(
+    {
+      collectionId: collection.id,
+      userId,
+      permission: CollectionPermission.Admin,
+      createdById: userId,
+    },
+    pick(context)
+  );
 }
 
 /**
