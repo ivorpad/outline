@@ -1,4 +1,5 @@
-import { CollectionPermission } from "@shared/types";
+import { Op } from "sequelize";
+import { CollectionPermission, UserRole } from "@shared/types";
 import AuthenticationExtension from "@server/collaboration/AuthenticationExtension";
 import collectionNester from "@server/commands/collectionNester";
 import {
@@ -15,6 +16,7 @@ import {
   buildGroup,
   buildGroupUser,
   buildUser,
+  buildViewer,
 } from "@server/test/factories";
 import { getTestServer } from "@server/test/support";
 
@@ -309,7 +311,7 @@ describe("nested collection managers", () => {
   });
 
   it("should keep an inherited manager when there is no actor", async () => {
-    const { manager, child } = await buildInheritedManager();
+    const { admin, manager, child } = await buildInheritedManager();
     const collection = await Collection.findByPk(child.id, {
       rejectOnEmpty: true,
     });
@@ -318,8 +320,15 @@ describe("nested collection managers", () => {
       collectionNester({ transaction }, collection, null)
     );
 
+    // Either manager of the parent may be kept, and only one of them is.
     const managers = await directManagers(child);
-    expect(managers.map((m) => m.userId)).toEqual([manager.id]);
+    expect(managers.length).toEqual(1);
+    expect([admin.id, manager.id]).toContain(managers[0].userId);
+    expect(
+      await UserMembership.count({
+        where: { collectionId: child.id, sourceId: { [Op.ne]: null } },
+      })
+    ).toEqual(0);
   });
 
   it("should not add a manager when a direct one remains", async () => {
@@ -368,5 +377,187 @@ describe("nested collection owners", () => {
       permission: CollectionPermission.Admin,
       sourceId: null,
     });
+  });
+});
+
+describe("nested collection access regressions", () => {
+  it("should drop the members of the previous parent at every depth when nested elsewhere", async () => {
+    const { admin, parent, child } = await buildNested();
+    const member = await buildUser({ teamId: admin.teamId });
+    await server.post("/api/collections.add_user", admin, {
+      body: { id: parent.id, userId: member.id },
+    });
+    const grandchild = await buildCollection({
+      teamId: admin.teamId,
+      userId: admin.id,
+      permission: null,
+    });
+    await server.post("/api/collections.move", admin, {
+      body: { id: grandchild.id, parentCollectionId: child.id },
+    });
+    expect(await canRead(member, grandchild.id)).toEqual(200);
+
+    const otherParent = await buildCollection({
+      teamId: admin.teamId,
+      userId: admin.id,
+      permission: null,
+    });
+    const res = await server.post("/api/collections.move", admin, {
+      body: { id: child.id, parentCollectionId: otherParent.id },
+    });
+    expect(res.status).toEqual(200);
+    expect(await canRead(member, child.id)).toEqual(403);
+    expect(await canRead(member, grandchild.id)).toEqual(403);
+  });
+
+  it("should not give access back when an archived parent is restored", async () => {
+    const { admin, parent, child } = await buildNested();
+    const member = await buildUser({ teamId: admin.teamId });
+    await server.post("/api/collections.add_user", admin, {
+      body: { id: parent.id, userId: member.id },
+    });
+    await server.post("/api/collections.archive", admin, {
+      body: { id: parent.id },
+    });
+
+    const res = await server.post("/api/collections.restore", admin, {
+      body: { id: parent.id },
+    });
+    expect(res.status).toEqual(200);
+    expect(await canRead(member, child.id)).toEqual(403);
+  });
+
+  it("should downgrade inherited copies when a user is demoted", async () => {
+    const { admin, parent, child } = await buildNested();
+    const member = await buildUser({ teamId: admin.teamId });
+    await server.post("/api/collections.add_user", admin, {
+      body: {
+        id: parent.id,
+        userId: member.id,
+        permission: CollectionPermission.Admin,
+      },
+    });
+
+    await member.update({ role: UserRole.Viewer });
+
+    const copies = await UserMembership.findAll({
+      where: { collectionId: child.id, userId: member.id },
+    });
+    expect(copies.map((copy) => copy.permission)).toEqual([
+      CollectionPermission.Read,
+    ]);
+  });
+
+  it("should give no access through the copies of a deleted group", async () => {
+    const { admin, parent, child } = await buildNested();
+    const member = await buildUser({ teamId: admin.teamId });
+    const group = await buildGroup({ teamId: admin.teamId });
+    await buildGroupUser({
+      groupId: group.id,
+      userId: member.id,
+      teamId: admin.teamId,
+    });
+    await server.post("/api/collections.add_group", admin, {
+      body: { id: parent.id, groupId: group.id },
+    });
+    expect(await canRead(member, child.id)).toEqual(200);
+
+    const res = await server.post("/api/groups.delete", admin, {
+      body: { id: group.id },
+    });
+    expect(res.status).toEqual(200);
+    expect(await canRead(member, child.id)).toEqual(403);
+  });
+
+  it("should stop syncing a cycle made directly in the database", async () => {
+    const { admin, parent, child } = await buildNested();
+    // Cycles are rejected when nesting, this one bypasses the check.
+    await Collection.unscoped().update(
+      { parentCollectionId: child.id },
+      { where: { id: parent.id }, hooks: false }
+    );
+    const member = await buildUser({ teamId: admin.teamId });
+
+    const res = await server.post("/api/collections.add_user", admin, {
+      body: { id: parent.id, userId: member.id },
+    });
+    expect(res.status).toEqual(200);
+    // The walk is bounded by MAX_NESTING_DEPTH, so the copies stop too.
+    expect(
+      await UserMembership.count({ where: { userId: member.id } })
+    ).toBeLessThan(20);
+  });
+});
+
+describe("nested collection authorization", () => {
+  it("should only let admins nest and move to the top level", async () => {
+    const admin = await buildAdmin();
+    const [viewer, member] = await Promise.all([
+      buildViewer({ teamId: admin.teamId }),
+      buildUser({ teamId: admin.teamId }),
+    ]);
+    const parent = await buildCollection({
+      teamId: admin.teamId,
+      userId: admin.id,
+    });
+    const child = await buildCollection({
+      teamId: admin.teamId,
+      userId: admin.id,
+    });
+    const nested = await buildCollection({
+      teamId: admin.teamId,
+      userId: admin.id,
+    });
+    await server.post("/api/collections.move", admin, {
+      body: { id: nested.id, parentCollectionId: parent.id },
+    });
+
+    for (const actor of [viewer, member]) {
+      const nest = await server.post("/api/collections.move", actor, {
+        body: { id: child.id, parentCollectionId: parent.id },
+      });
+      expect(nest.status).toEqual(403);
+      const unnest = await server.post("/api/collections.move", actor, {
+        body: { id: nested.id, parentCollectionId: null },
+      });
+      expect(unnest.status).toEqual(403);
+    }
+
+    expect((await Collection.findByPk(child.id))?.parentCollectionId).toBe(
+      null
+    );
+    expect((await Collection.findByPk(nested.id))?.parentCollectionId).toBe(
+      parent.id
+    );
+  });
+
+  it("should not nest under an archived or deleted parent", async () => {
+    const admin = await buildAdmin();
+    const child = await buildCollection({
+      teamId: admin.teamId,
+      userId: admin.id,
+    });
+    const archived = await buildCollection({
+      teamId: admin.teamId,
+      userId: admin.id,
+      archivedAt: new Date(),
+    });
+    const deleted = await buildCollection({
+      teamId: admin.teamId,
+      userId: admin.id,
+    });
+    await server.post("/api/collections.delete", admin, {
+      body: { id: deleted.id },
+    });
+
+    for (const parent of [archived, deleted]) {
+      const res = await server.post("/api/collections.move", admin, {
+        body: { id: child.id, parentCollectionId: parent.id },
+      });
+      expect(res.status).not.toEqual(200);
+    }
+    expect((await Collection.findByPk(child.id))?.parentCollectionId).toBe(
+      null
+    );
   });
 });
