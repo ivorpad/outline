@@ -346,3 +346,27 @@ describe("nested collection managers", () => {
     ).toEqual(0);
   });
 });
+
+describe("nested collection owners", () => {
+  it("should present the direct membership of a new owner", async () => {
+    const { admin, parent, child } = await buildNested();
+    const member = await buildUser({ teamId: admin.teamId });
+    await server.post("/api/collections.add_user", admin, {
+      body: {
+        id: parent.id,
+        userId: member.id,
+        permission: CollectionPermission.Read,
+      },
+    });
+
+    const res = await server.post("/api/collections.add_user", admin, {
+      body: { id: child.id, userId: member.id, owner: true },
+    });
+    const body = await res.json();
+    expect(res.status).toEqual(200);
+    expect(body.data.memberships[0]).toMatchObject({
+      permission: CollectionPermission.Admin,
+      sourceId: null,
+    });
+  });
+});

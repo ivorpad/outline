@@ -588,9 +588,11 @@ export default class DeliverWebhookTask extends BaseTask<Props> {
       "withUser",
       "withCollection",
     ]).findOne({
+      // Fork: a user can have a direct and an inherited membership on a
+      // nested collection, the event names the one that changed.
       where: {
+        id: event.modelId,
         collectionId: event.collectionId,
-        userId: event.userId,
       },
       paranoid: false,
     });
@@ -622,9 +624,11 @@ export default class DeliverWebhookTask extends BaseTask<Props> {
       "withGroup",
       "withCollection",
     ]).findOne({
+      // Fork: a group can have a direct and an inherited membership on a
+      // nested collection, the event names the one that changed.
       where: {
+        id: event.data.membershipId,
         collectionId: event.collectionId,
-        groupId: event.modelId,
       },
       paranoid: false,
     });

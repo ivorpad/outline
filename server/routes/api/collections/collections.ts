@@ -423,7 +423,8 @@ router.post(
       await collection.addOwner(ctx, userId);
 
       const ownerMembership = await UserMembership.findOne({
-        where: { collectionId: collection.id, userId },
+        // Fork: not a copy inherited from a parent collection, see FORK.md.
+        where: { collectionId: collection.id, userId, sourceId: null },
         transaction,
         rejectOnEmpty: true,
       });
