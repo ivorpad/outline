@@ -22,6 +22,7 @@ import { Separator, GroupMembersPopover } from "../components";
 import { ListItem } from "../components/ListItem";
 import { Placeholder } from "../components/Placeholder";
 import { PublicAccess } from "./PublicAccess";
+import { InheritedFrom } from "./InheritedAccess";
 import Flex from "@shared/components/Flex";
 import ButtonLink from "~/components/ButtonLink";
 import { showErrorToast } from "../components/toasts";
@@ -132,7 +133,14 @@ export const AccessControlList = observer(
                 </Squircle>
               }
               title={t("All members")}
-              subtitle={t("Everyone in the workspace")}
+              subtitle={
+                // Fork: a nested collection takes this from its parent.
+                collection.parentCollectionId ? (
+                  <InheritedFrom collection={collection} />
+                ) : (
+                  t("Everyone in the workspace")
+                )
+              }
               actions={
                 <div style={{ marginRight: -8 }}>
                   <InputSelectPermission
@@ -143,7 +151,9 @@ export const AccessControlList = observer(
                         permission: value === EmptySelectValue ? null : value,
                       });
                     }}
-                    disabled={!can.manageUsers}
+                    disabled={
+                      !can.manageUsers || !!collection.parentCollectionId
+                    }
                     value={collection?.permission}
                     labelHidden
                     nude
@@ -175,13 +185,18 @@ export const AccessControlList = observer(
                       }
                       title={membership.group.name}
                       subtitle={
-                        <GroupMembersPopover group={membership.group}>
-                          <StyledButtonLink>
-                            {t("{{ count }} member", {
-                              count: membership.group.memberCount,
-                            })}
-                          </StyledButtonLink>
-                        </GroupMembersPopover>
+                        // Fork: copied from the parent collection.
+                        membership.sourceId ? (
+                          <InheritedFrom collection={collection} />
+                        ) : (
+                          <GroupMembersPopover group={membership.group}>
+                            <StyledButtonLink>
+                              {t("{{ count }} member", {
+                                count: membership.group.memberCount,
+                              })}
+                            </StyledButtonLink>
+                          </GroupMembersPopover>
+                        )
                       }
                       actions={
                         <div style={{ marginRight: -8 }}>
@@ -211,7 +226,7 @@ export const AccessControlList = observer(
                               }
                               return true;
                             }}
-                            disabled={!can.manageUsers}
+                            disabled={!can.manageUsers || !!membership.sourceId}
                             value={membership.permission}
                           />
                         </div>
@@ -244,7 +259,14 @@ export const AccessControlList = observer(
                           />
                         }
                         title={membership.user.name}
-                        subtitle={membership.user.email}
+                        subtitle={
+                          // Fork: copied from the parent collection.
+                          membership.sourceId ? (
+                            <InheritedFrom collection={collection} />
+                          ) : (
+                            membership.user.email
+                          )
+                        }
                         actions={
                           <div style={{ marginRight: -8 }}>
                             <InputMemberPermissionSelect
@@ -286,7 +308,9 @@ export const AccessControlList = observer(
                                 }
                                 return true;
                               }}
-                              disabled={!can.manageUsers}
+                              disabled={
+                                !can.manageUsers || !!membership.sourceId
+                              }
                               value={
                                 isOwner
                                   ? OwnerSelectValue
