@@ -40,6 +40,9 @@ Nesting changes access, so the client asks for confirmation first:
 - The parent's user and group memberships are copied to the child with `sourceId` set to the parent's membership. Hooks keep the copies in step when the parent's memberships change, in the same transaction. Inherited rows can only be changed on the parent. `collections.add_user`, `remove_user`, `add_group` and `remove_group` on the child only act on its own rows (`sourceId` null), so a user can have a direct and an inherited row on the same collection.
 - Moving a collection to the top level removes its inherited memberships and keeps the workspace permission it had.
 - Archiving or deleting a parent moves its children to the top level, with the same effect.
+- A collection moved to the top level that had a manager, direct or inherited, keeps one. If it would have no manager left once the inherited rows are gone, the admin who made the change becomes a manager (through the normal membership hooks, so the usual events go out). Without an actor, for example in a background job, one inherited manager row is turned into a direct one.
+- Copying and removing the memberships of a parent are serialized with a transaction-scoped advisory lock `nestedCollectionMemberships:<collectionId>`, taken from a collection down to its children so two changes cannot deadlock.
+- The `collections.add_user` / `add_group` events written for copies carry the permission change in `event.changes`, so the collaboration server re-checks open connections when an inherited permission goes down.
 - Only workspace admins can nest (`move` on the child, `update` on the parent). Personal and archived collections cannot be nested. No cycles, at most 10 levels.
 - Other open browser sessions see the new parent through `collections.update_index` and the access changes through the standard `collections.update`, `collections.add_user` / `remove_user` and `add_group` / `remove_group` events.
 
@@ -54,7 +57,8 @@ In the sidebar, child collections show above the documents of their parent when 
 | `parentCollectionId` on `collections.move`, response field | `server/routes/api/collections/collections.ts`, `server/routes/api/collections/schema.ts` |
 | Field in API responses | `server/presenters/collection.ts` |
 | Websocket payload of `collections.update_index` | `server/queues/processors/WebsocketsProcessor.ts` |
-| Membership lookups that skip inherited rows | `server/models/UserMembership.ts`, `server/models/GroupMembership.ts` (`findOneForUpdate`) |
+| Membership lookups that skip inherited rows | `server/models/UserMembership.ts`, `server/models/GroupMembership.ts` (`findOneForUpdate`), the `owner` lookup in `collections.add_user` |
+| Webhook payloads load the membership named by the event | `plugins/webhooks/server/tasks/DeliverWebhookTask.ts` |
 | Tree logic (roots, children, cycle and descendant checks) | `app/utils/nestedCollections.ts` |
 | Client model field, `move` with a parent, `rootCollections` and `childCollections` | `app/models/Collection.ts`, `app/stores/CollectionsStore.ts` |
 | Websocket handler and event type | `app/components/WebsocketProvider.tsx`, `app/types.ts` |
@@ -62,17 +66,19 @@ In the sidebar, child collections show above the documents of their parent when 
 | "Nest under" and "Move to top level" actions, confirmation dialogs | `app/actions/definitions/nestedCollections.tsx`, `app/hooks/useCollectionMenuAction.tsx` |
 | Inherited permission and memberships in the share dialog | `app/components/Sharing/Collection/InheritedAccess.tsx`, `app/components/Sharing/Collection/AccessControlList.tsx` |
 | Removing a direct membership keeps the inherited row in the store | `app/stores/MembershipsStore.ts`, `app/stores/GroupMembershipsStore.ts`, `app/models/Membership.ts` (`sourceId`) |
-| Tests | `server/routes/api/collections/nested.test.ts`, `app/utils/nestedCollections.test.ts`, `app/stores/CollectionsStore.test.ts` |
+| Tests | `server/routes/api/collections/nested.test.ts`, `server/routes/api/collections/nested.regressions.test.ts`, `plugins/webhooks/server/tasks/DeliverWebhookTask.nested.test.ts`, `app/utils/nestedCollections.test.ts`, `app/stores/CollectionsStore.test.ts` |
 
 Merge risk: high. The upstream touch points are small but sit in code upstream changes often:
 
 - `findOneForUpdate` in `server/models/UserMembership.ts` and `server/models/GroupMembership.ts` adds `sourceId: null` for collections.
-- In `server/routes/api/collections/collections.ts`, the `$get("memberships")` lookup in `remove_user` and the `$get("groupMemberships")` lookup in `remove_group` add `sourceId: null`, and the `collections.move` handler calls `collectionNester`.
+- In `server/routes/api/collections/collections.ts`, the `$get("memberships")` lookup in `remove_user`, the `$get("groupMemberships")` lookup in `remove_group` and the `owner` membership lookup in `add_user` add `sourceId: null`, and the `collections.move` handler calls `collectionNester`.
+- `plugins/webhooks/server/tasks/DeliverWebhookTask.ts` loads the membership of a collection user or group event by the id on the event (`event.modelId`, `event.data.membershipId`) instead of the first one for that user or group.
+- The migration adds the column only when missing and builds the partial index `collections_parent_collection_id` concurrently, so it can be retried after a failed index build.
 - `server/storage/database.ts` registers the hooks after the models are created.
 - `server/queues/processors/WebsocketsProcessor.ts` adds `parentCollectionId` to the `collections.update_index` payload.
 - Client: `Collections.tsx` renders `rootCollections` instead of `allActive`. `DraggableCollectionLink.tsx` takes `depth` and `parentCollectionId`, renders the children and routes reorder drops through `useCollectionTreeMove`. `CollectionLink.tsx` takes `nestedCollections` and merges a second drop target into the row. `AccessControlList.tsx` disables the workspace permission and inherited rows. `CollectionsStore.move` takes a third argument. The `collections.update_index` handler skips an undefined `index`. `MembershipsStore.delete` and `GroupMembershipsStore.delete` remove only direct rows for collections.
 
-If upstream adds its own nested collections, compare before merging: the column name may collide. After a merge, run the three test files, then nest, un-nest and reorder by hand in the sidebar and check the share dialog of a nested collection.
+If upstream adds its own nested collections, compare before merging: the column name may collide. After a merge, run the five test files, then nest, un-nest and reorder by hand in the sidebar and check the share dialog of a nested collection.
 
 ### Excalidraw embed
 
