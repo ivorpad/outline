@@ -273,7 +273,10 @@ export type WebsocketEntitiesEvent = {
 
 export type WebsocketCollectionUpdateIndexEvent = {
   collectionId: string;
-  index: string;
+  /** Undefined when only the parent changed. */
+  index?: string;
+  /** Fork: null when moved to the top level, undefined when unchanged. */
+  parentCollectionId?: string | null;
 };
 
 export type WebsocketCommentReactionEvent = {

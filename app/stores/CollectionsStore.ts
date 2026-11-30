@@ -1,6 +1,14 @@
 import invariant from "invariant";
 import { isEmpty, orderBy, sortBy } from "es-toolkit/compat";
-import { action, computed, makeObservable, override, runInAction } from "mobx";
+import {
+  action,
+  comparer,
+  computed,
+  makeObservable,
+  override,
+  runInAction,
+} from "mobx";
+import { computedFn } from "mobx-utils";
 import type { Filter } from "@shared/helpers/FilterHelper";
 import {
   CollectionPermission,
@@ -10,8 +18,14 @@ import {
 import Collection from "~/models/Collection";
 import type { PaginationParams, Properties } from "~/types";
 import { client } from "~/utils/ApiClient";
+import {
+  applyParentCollectionId,
+  buildCollectionTree,
+} from "~/utils/nestedCollections";
 import IndexedStore from "./base/IndexedStore";
 import type RootStore from "./RootStore";
+
+const EMPTY_COLLECTIONS: Collection[] = [];
 
 export default class CollectionsStore extends IndexedStore<Collection> {
   constructor(rootStore: RootStore) {
@@ -120,18 +134,48 @@ export default class CollectionsStore extends IndexedStore<Collection> {
   };
 
   @action
-  move = async (collectionId: string, index: string) => {
+  move = async (
+    collectionId: string,
+    index: string | undefined,
+    // Fork: nests the collection, or null moves it to the top level.
+    parentCollectionId?: string | null
+  ) => {
     const res = await client.post("/collections.move", {
       id: collectionId,
       index,
+      parentCollectionId,
     });
     invariant(res?.success, "Collection could not be moved");
     const collection = this.get(collectionId);
 
     if (collection) {
       collection.updateIndex(res.data.index);
+      // Fork: nesting changes the permission and memberships of the collection.
+      if (applyParentCollectionId(collection, res.data.parentCollectionId)) {
+        await this.fetch(collectionId, { force: true });
+      }
     }
   };
+
+  // Fork: nested collections, see FORK.md.
+  @computed
+  get collectionTree() {
+    return buildCollectionTree(this.allActive);
+  }
+
+  /** Fork: active collections shown at the top level of the sidebar. */
+  @computed({ equals: comparer.shallow })
+  get rootCollections(): Collection[] {
+    return this.collectionTree.roots;
+  }
+
+  /** Fork: active collections nested directly under the given collection. */
+  childCollections = computedFn(
+    (collectionId: string): Collection[] =>
+      this.collectionTree.childrenByParentId.get(collectionId) ??
+      EMPTY_COLLECTIONS,
+    { requiresReaction: false, equals: comparer.shallow }
+  );
 
   @action
   archive = async (collection: Collection) => {

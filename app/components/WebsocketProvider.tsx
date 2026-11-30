@@ -43,6 +43,7 @@ import type {
 import { AuthorizationError, NotFoundError } from "~/utils/errors";
 import Logger from "~/utils/Logger";
 import { getVisibilityListener, getPageVisible } from "~/utils/pageVisibility";
+import { applyParentCollectionId } from "~/utils/nestedCollections";
 
 type SocketWithAuthentication = Socket & {
   authenticated?: boolean;
@@ -624,7 +625,14 @@ function useCollectionHandlers() {
       "collections.update_index",
       action((event: WebsocketCollectionUpdateIndexEvent) => {
         const collection = collections.get(event.collectionId);
-        collection?.updateIndex(event.index);
+        if (!collection) {
+          return;
+        }
+        if (event.index !== undefined) {
+          collection.updateIndex(event.index);
+        }
+        // Fork: nested collections, see FORK.md.
+        applyParentCollectionId(collection, event.parentCollectionId);
       })
     );
   };
