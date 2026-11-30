@@ -5,7 +5,6 @@ import { useTranslation, Trans } from "react-i18next";
 import { toast } from "sonner";
 import { TeamPreference } from "@shared/types";
 import { TeamValidation } from "@shared/validations";
-import Flex from "~/components/Flex";
 import Heading from "~/components/Heading";
 import Scene from "~/components/Scene";
 import Switch from "~/components/Switch";
@@ -16,8 +15,7 @@ import Input from "~/components/Input";
 import Tooltip from "~/components/Tooltip";
 import CopyToClipboard from "~/components/CopyToClipboard";
 import NudeButton from "~/components/NudeButton";
-import { client } from "~/utils/ApiClient";
-import styled, { useTheme } from "styled-components";
+import { useTheme } from "styled-components";
 
 function AI() {
   const { t } = useTranslation();
@@ -148,137 +146,13 @@ function AI() {
         name="answers"
         label={t("Enabled")}
         description={t(
-          "Index this workspace's documents and use AI to answer questions in search. Powered by LiteLLM + VectorAI on this fork."
+          "Show AI-generated answers to questions in search, based on content in your workspace. Requires a paid license."
         )}
         border={false}
       >
-        <ReindexButton />
+        <Switch disabled />
       </SettingRow>
     </Scene>
-  );
-}
-
-type AiStatus = {
-  enabled: boolean;
-  total: number;
-  indexed: number;
-  pending: number;
-};
-
-const ProgressTrack = styled.div`
-  width: 240px;
-  height: 6px;
-  border-radius: 3px;
-  background: ${(props) => props.theme.divider};
-  overflow: hidden;
-`;
-
-const ProgressBar = styled.div`
-  height: 100%;
-  background: ${(props) => props.theme.accent};
-  transition: width 300ms ease;
-`;
-
-function ReindexButton() {
-  const { t } = useTranslation();
-  const [busy, setBusy] = React.useState(false);
-  const [status, setStatus] = React.useState<AiStatus | null>(null);
-
-  const fetchStatus = React.useCallback(async () => {
-    try {
-      const data = (await client.post("/aiAnswers.status", {})) as AiStatus;
-      setStatus(data);
-      return data;
-    } catch {
-      return null;
-    }
-  }, []);
-
-  React.useEffect(() => {
-    void fetchStatus();
-  }, [fetchStatus]);
-
-  React.useEffect(() => {
-    if (!status?.pending) {
-      return;
-    }
-    const id = setInterval(() => {
-      void fetchStatus();
-    }, 4000);
-    return () => clearInterval(id);
-  }, [status?.pending, fetchStatus]);
-
-  const trigger = React.useCallback(
-    async (force: boolean) => {
-      setBusy(true);
-      try {
-        const data = (await client.post("/aiAnswers.reindex", { force })) as {
-          queued?: number;
-          skipped?: number;
-          total?: number;
-        };
-        const skipped = data.skipped ?? 0;
-        toast.success(
-          skipped > 0 && !force
-            ? t(
-                "Queued {{queued}} docs (skipped {{skipped}} already up-to-date)",
-                { queued: data.queued ?? 0, skipped }
-              )
-            : t("Queued {{count}} documents for indexing", {
-                count: data.queued ?? 0,
-              })
-        );
-        void fetchStatus();
-      } catch (err) {
-        toast.error((err as Error).message);
-      } finally {
-        setBusy(false);
-      }
-    },
-    [t, fetchStatus]
-  );
-
-  const pct =
-    status && status.total > 0
-      ? Math.round((status.indexed / status.total) * 100)
-      : 0;
-
-  return (
-    <Flex column gap={6}>
-      <Flex gap={8} align="center">
-        <NudeButton
-          onClick={() => trigger(false)}
-          disabled={busy}
-          width="auto"
-          height="auto"
-        >
-          <Text type="secondary">
-            {busy ? t("Indexing…") : t("Re-index changed")}
-          </Text>
-        </NudeButton>
-        <NudeButton
-          onClick={() => trigger(true)}
-          disabled={busy}
-          width="auto"
-          height="auto"
-        >
-          <Text type="tertiary" size="small">
-            {t("Force all")}
-          </Text>
-        </NudeButton>
-      </Flex>
-      {status && (
-        <Flex column gap={2}>
-          <Text type="tertiary" size="small">
-            {t("Indexed")}: {status.indexed} / {status.total} ({pct}%)
-            {status.pending > 0 ? ` · ${status.pending} pending` : ""}
-          </Text>
-          <ProgressTrack>
-            <ProgressBar style={{ width: `${pct}%` }} />
-          </ProgressTrack>
-        </Flex>
-      )}
-    </Flex>
   );
 }
 

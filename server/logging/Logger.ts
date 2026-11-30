@@ -23,8 +23,7 @@ type LogCategory =
   | "websockets"
   | "database"
   | "utils"
-  | "plugins"
-  | "ai";
+  | "plugins";
 
 // oxlint-disable-next-line @typescript-eslint/no-explicit-any
 type Extra = Record<string, any>;

@@ -27,7 +27,6 @@ import Scene from "~/components/Scene";
 import Switch from "~/components/Switch";
 import Text from "~/components/Text";
 import { Waypoint } from "~/components/Waypoint";
-import env from "~/env";
 import usePaginatedRequest from "~/hooks/usePaginatedRequest";
 import useQuery from "~/hooks/useQuery";
 import useStores from "~/hooks/useStores";
@@ -35,7 +34,6 @@ import type { PaginationParams, SearchResult } from "~/types";
 import { preventDefault } from "~/utils/events";
 import { searchPath } from "~/utils/routeHelpers";
 import { decodeURIComponentSafe, isTruthyQueryValue } from "~/utils/urls";
-import AskAi from "./components/AskAi";
 import CollectionFilter from "./components/CollectionFilter";
 import DateFilter from "./components/DateFilter";
 import { DocumentFilter } from "./components/DocumentFilter";
@@ -51,7 +49,6 @@ function Search() {
   const { t } = useTranslation();
   const { documents, searches, policies } = useStores();
   const isMobile = useMobile();
-  const [mode, setMode] = React.useState<"search" | "ask">("search");
 
   // routing
   const params = useQuery();
@@ -192,28 +189,15 @@ function Search() {
           offset: params?.offset,
           limit: params?.limit,
         };
-        if (titleFilter) {
-          return await documents.searchTitles({
-            ...requestParams,
-            ...paginationParams,
-          });
-        }
-        if (env.AI_ANSWERS_ENABLED && query) {
-          try {
-            return await documents.searchSemantic({
-              query,
-              limit: paginationParams.limit ?? Pagination.defaultLimit,
+        return titleFilter
+          ? await documents.searchTitles({
+              ...requestParams,
+              ...paginationParams,
+            })
+          : await documents.search({
+              ...requestParams,
+              ...paginationParams,
             });
-          } catch {
-            // Semantic search needs the embedding provider and VectorAI. When
-            // either is unavailable, fall back to full-text search below so
-            // searching keeps working.
-          }
-        }
-        return await documents.search({
-          ...requestParams,
-          ...paginationParams,
-        });
       };
     }
 
@@ -343,59 +327,20 @@ function Search() {
       {loading && <LoadingIndicator />}
       <ResultsWrapper column auto>
         <form method="GET" action={searchPath()} onSubmit={preventDefault}>
-          <HStack align="center" gap={8}>
-            <Flex auto>
-              <SearchInput
-                name="query"
-                key={query ? "search" : "recent"}
-                ref={searchInputRef}
-                placeholder={`${
-                  documentId
-                    ? t("Search in document")
-                    : collectionId
-                      ? t("Search in collection")
-                      : t("Search")
-                }…`}
-                onKeyDown={handleKeyDown}
-                defaultValue={query ?? ""}
-              />
-            </Flex>
-            {env.AI_ANSWERS_ENABLED && (
-              <ModePills role="tablist">
-                <ModePill
-                  type="button"
-                  $active={mode === "search"}
-                  onClick={() => setMode("search")}
-                  role="tab"
-                  aria-selected={mode === "search"}
-                >
-                  {t("Search")}
-                </ModePill>
-                <ModePill
-                  type="button"
-                  $active={mode === "ask"}
-                  onClick={() => setMode("ask")}
-                  role="tab"
-                  aria-selected={mode === "ask"}
-                >
-                  ✨ {t("Ask AI")}
-                </ModePill>
-              </ModePills>
-            )}
-          </HStack>
-          {env.AI_ANSWERS_ENABLED && mode === "search" && query && (
-            <AskCta
-              type="button"
-              onClick={() => setMode("ask")}
-            >
-              <Text weight="bold">
-                {t("Ask about")} <Text as="span" type="secondary">{query}</Text>
-              </Text>
-              <Text type="secondary" size="small">
-                {t("Start conversation")} ↵
-              </Text>
-            </AskCta>
-          )}
+          <SearchInput
+            name="query"
+            key={query ? "search" : "recent"}
+            ref={searchInputRef}
+            placeholder={`${
+              documentId
+                ? t("Search in document")
+                : collectionId
+                  ? t("Search in collection")
+                  : t("Search")
+            }…`}
+            onKeyDown={handleKeyDown}
+            defaultValue={query ?? ""}
+          />
           <Filters>
             <Flex align="center" gap={4} wrap>
               {filterVisibility.document && (
@@ -450,9 +395,7 @@ function Search() {
             {isMobile ? null : sortInput}
           </Filters>
         </form>
-        {mode === "ask" && query ? (
-          <AskAi query={query} />
-        ) : isSearchable ? (
+        {isSearchable ? (
           <>
             {error ? (
               <Fade>
@@ -556,50 +499,6 @@ const SearchTitlesFilter = styled(Switch)`
   font-size: 14px;
   font-weight: 400;
   height: 28px;
-`;
-
-const ModePills = styled.div`
-  display: inline-flex;
-  background: ${(props) => props.theme.backgroundTertiary};
-  border-radius: 999px;
-  padding: 2px;
-  gap: 2px;
-`;
-
-const ModePill = styled.button<{ $active: boolean }>`
-  border: 0;
-  cursor: pointer;
-  padding: 6px 12px;
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 600;
-  color: ${(props) =>
-    props.$active ? props.theme.text : props.theme.textSecondary};
-  background: ${(props) =>
-    props.$active ? props.theme.background : "transparent"};
-  box-shadow: ${(props) =>
-    props.$active ? "0 1px 2px rgba(0,0,0,0.08)" : "none"};
-  transition: background 100ms ease, color 100ms ease;
-  &:hover {
-    color: ${(props) => props.theme.text};
-  }
-`;
-
-const AskCta = styled.button`
-  display: flex;
-  width: 100%;
-  align-items: center;
-  justify-content: space-between;
-  margin: 12px 0;
-  padding: 10px 14px;
-  border-radius: 8px;
-  border: 1px solid ${(props) => props.theme.divider};
-  background: ${(props) => props.theme.backgroundSecondary};
-  cursor: pointer;
-  text-align: left;
-  &:hover {
-    background: ${(props) => props.theme.listItemHoverBackground};
-  }
 `;
 
 export default observer(Search);
