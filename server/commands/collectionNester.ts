@@ -5,6 +5,7 @@ import {
   INHERITED_SYNC,
   MAX_NESTING_DEPTH,
   findChildCollections,
+  lockMembershipsOf,
   pick,
   removeInheritedMemberships,
   syncNestedCollections,
@@ -144,6 +145,9 @@ export default async function collectionNester(
       `Collections can be nested at most ${MAX_NESTING_DEPTH} levels deep`
     );
   }
+
+  // Taken before the locks on the collection itself, see lockMembershipsOf.
+  await lockMembershipsOf(context, parent.id);
 
   // Memberships inherited from a previous parent do not apply any more.
   if (collection.parentCollectionId) {

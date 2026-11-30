@@ -4,6 +4,7 @@ import Event from "@server/models/Event";
 import GroupMembership from "@server/models/GroupMembership";
 import UserMembership from "@server/models/UserMembership";
 import type User from "@server/models/User";
+import { LockHelper } from "@server/storage/LockHelper";
 import { afterCommit } from "@server/storage/transaction";
 import { CacheHelper } from "@server/utils/CacheHelper";
 import { RedisPrefixHelper } from "@server/utils/RedisPrefixHelper";
@@ -109,6 +110,33 @@ async function invalidateCollectionIds(
 }
 
 /**
+ * Serializes the transactions that copy the memberships of a collection to
+ * the collections nested under it with those that remove the memberships.
+ *
+ * A removed group membership is only soft deleted, which does not block the
+ * foreign key of a new copy, so without the lock a concurrent sync could copy
+ * a membership that is being removed and the copy would keep granting access.
+ * A row lock on the memberships read by the sync is not used, as it deadlocks
+ * with the row locks of two changes to different members of the same parent.
+ *
+ * Locks are always taken from a collection down to the collections nested
+ * under it, so that they cannot deadlock with each other.
+ *
+ * @param context the context of the hook or the request.
+ * @param collectionId the id of the collection whose memberships are copied.
+ */
+export async function lockMembershipsOf(
+  context: NestingContext,
+  collectionId: string
+): Promise<void> {
+  await LockHelper.acquire(
+    Collection.sequelize!,
+    `nestedCollectionMemberships:${collectionId}`,
+    context.transaction
+  );
+}
+
+/**
  * Finds the collections nested directly under a collection.
  *
  * @param parentCollectionId the id of the parent collection.
@@ -197,6 +225,7 @@ export async function removeCopiesOfUserMembership(
     return;
   }
 
+  await lockMembershipsOf(context, membership.collectionId);
   const copies = await UserMembership.findAll({
     where: {
       sourceId: membership.id,
@@ -227,6 +256,7 @@ export async function removeCopiesOfGroupMembership(
     return;
   }
 
+  await lockMembershipsOf(context, membership.collectionId);
   const copies = await GroupMembership.findAll({
     where: {
       sourceId: membership.id,
@@ -297,6 +327,9 @@ async function syncChild(
     } as Parameters<Collection["save"]>[0]);
   }
 
+  // Read after the lock, so that memberships removed by a transaction that
+  // held it are seen as removed.
+  await lockMembershipsOf(context, parent.id);
   const [userSources, userCopies, groupSources, groupCopies] =
     await Promise.all([
       UserMembership.findAll({
