@@ -167,10 +167,12 @@ export class Environment {
   );
 
   /**
-   * Database connection pool configuration.
+   * Database connection pool configuration. At least two connections are
+   * needed, as some operations query outside of a transaction they hold open.
    */
   @IsNumber()
   @IsOptional()
+  @Min(2)
   public DATABASE_CONNECTION_POOL_MAX = this.toOptionalNumber(
     environment.DATABASE_CONNECTION_POOL_MAX
   );
@@ -221,42 +223,6 @@ export class Environment {
     10
   );
 
-  /** VectorAI DB base URL (REST), e.g. http://vectorai:6573 — required for AI answers. */
-  public VECTORAI_URL = environment.VECTORAI_URL;
-
-  /** Admin password for VectorAI DB. Used to mint short-lived bearer tokens. */
-  public VECTORAI_PASSWORD = environment.VECTORAI_PASSWORD;
-
-  /** Collection name in VectorAI used to store document chunks. */
-  public VECTORAI_COLLECTION =
-    environment.VECTORAI_COLLECTION || "outline_documents";
-
-  /** Base URL of a LiteLLM-compatible proxy, e.g. https://llm.ivor.dev. */
-  public LITELLM_URL = environment.LITELLM_URL;
-
-  /** Bearer key for the LiteLLM proxy. */
-  public LITELLM_API_KEY = environment.LITELLM_API_KEY;
-
-  /** Embedding model alias on the LiteLLM proxy. */
-  public AI_EMBEDDING_MODEL =
-    environment.AI_EMBEDDING_MODEL || "gemini-embedding-2";
-
-  /** Vector dimension expected from the chosen embedding model. */
-  @IsNumber()
-  public AI_EMBEDDING_DIM = parseInt(
-    environment.AI_EMBEDDING_DIM || "3072",
-    10
-  );
-
-  /** Chat model alias used to synthesize answers from retrieved chunks. */
-  public AI_ANSWER_MODEL =
-    environment.AI_ANSWER_MODEL || "claude-sonnet-4-6";
-
-  /** Whether AI answers + indexing is enabled. */
-  @Public
-  public AI_ANSWERS_ENABLED =
-    this.toBoolean(environment.AI_ANSWERS_ENABLED ?? "false");
-
   /**
    * The time in milliseconds that a redis connection can stay unavailable
    * before the process exits, so that the process manager can restart it.
@@ -265,6 +231,18 @@ export class Environment {
   @Min(1000)
   public REDIS_UNAVAILABLE_TIMEOUT = parseInt(
     environment.REDIS_UNAVAILABLE_TIMEOUT || "300000",
+    10
+  );
+
+  /**
+   * The timeout in milliseconds for a command on the redis connection used for
+   * ephemeral data such as caches, locks and rate limits, after which the
+   * command fails.
+   */
+  @IsNumber()
+  @Min(100)
+  public REDIS_EPHEMERAL_COMMAND_TIMEOUT = parseInt(
+    environment.REDIS_EPHEMERAL_COMMAND_TIMEOUT || "500",
     10
   );
 
@@ -551,7 +529,7 @@ export class Environment {
   public RELEASE = this.toOptionalString(environment.RELEASE);
 
   /**
-   * A Google Analytics tracking ID, supports v3 or v4 properties.
+   * A Google Analytics 4 measurement ID.
    */
   @Public
   @IsOptional()
@@ -868,6 +846,16 @@ export class Environment {
   @IsBoolean()
   public OAUTH_DISABLE_DCR = this.toBoolean(
     environment.OAUTH_DISABLE_DCR ?? "false"
+  );
+
+  /**
+   * Whether to disable OAuth Client ID Metadata Documents (CIMD). When set to
+   * true, clients must use Dynamic Client Registration instead. Use this when
+   * the server cannot fetch metadata documents from client hosts.
+   */
+  @IsBoolean()
+  public OAUTH_DISABLE_CIMD = this.toBoolean(
+    environment.OAUTH_DISABLE_CIMD ?? "false"
   );
 
   /**

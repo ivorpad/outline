@@ -2,6 +2,7 @@ import { t } from "i18next";
 import Router from "@koa/router";
 import { escapeRegExp } from "es-toolkit/compat";
 import queryString from "query-string";
+import { Op } from "sequelize";
 import { z } from "zod";
 import { toError } from "@shared/utils/error";
 import { IntegrationService, IntegrationType } from "@shared/types";
@@ -22,7 +23,7 @@ import {
 import { SearchQuerySource } from "@server/models/SearchQuery";
 import SearchProviderManager from "@server/utils/SearchProviderManager";
 import { can } from "@server/policies";
-import type { APIContext } from "@server/types";
+import type { Context } from "@server/types";
 import { safeEqual } from "@server/utils/crypto";
 import { opts } from "@server/utils/i18n";
 import env from "../env";
@@ -37,7 +38,7 @@ const router = new Router();
 router.post(
   "hooks.unfurl",
   validate(T.HooksUnfurlSchema),
-  async (ctx: APIContext<T.HooksUnfurlReq>) => {
+  async (ctx: Context<T.HooksUnfurlReq>) => {
     // See URL verification handshake documentation on this page:
     // https://api.slack.com/apis/connections/events-api
     if ("challenge" in ctx.input.body) {
@@ -132,7 +133,7 @@ router.post(
 router.post(
   "hooks.interactive",
   validate(T.HooksInteractiveSchema),
-  async (ctx: APIContext<T.HooksInteractiveReq>) => {
+  async (ctx: Context<T.HooksInteractiveReq>) => {
     const { payload } = ctx.input.body;
     let parsed;
 
@@ -207,7 +208,7 @@ router.post(
 router.post(
   "hooks.slack",
   validate(T.HooksSlackCommandSchema),
-  async (ctx: APIContext<T.HooksSlackCommandReq>) => {
+  async (ctx: Context<T.HooksSlackCommandReq>) => {
     const { token, team_id, user_id, text } = ctx.input.body;
     verifySlackToken(token);
 
@@ -224,7 +225,7 @@ router.post(
         attachments: [
           {
             text: t(
-              "To search your workspace use {{ command }}.\nType {{ command2 }} help to display this help text.",
+              "To search your workspace, use {{ command }}.\nType {{ command2 }} help to display this help text.",
               {
                 command: `/outline keyword`,
                 command2: `/outline`,
@@ -402,6 +403,7 @@ async function findUserForRequest(
         model: User,
         as: "user",
         required: true,
+        where: { suspendedAt: { [Op.is]: null } },
       },
       {
         model: Team,
@@ -439,6 +441,7 @@ async function findUserForRequest(
         model: User,
         as: "user",
         required: true,
+        where: { suspendedAt: { [Op.is]: null } },
         include: [
           {
             model: Team,

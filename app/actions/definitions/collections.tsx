@@ -423,14 +423,15 @@ export const unhideCollection = createAction({
 
 export const toggleShowHiddenCollections = createAction({
   name: ({ t, stores }) =>
-    stores.ui.showHiddenCollections ? t("Hide hidden collections") : t("Show hidden collections"),
+    stores.ui.showHiddenCollections
+      ? t("Hide hidden collections")
+      : t("Show hidden collections"),
   analyticsName: "Toggle hidden collections visibility",
   section: CollectionSection,
   icon: <PadlockIcon />,
   shortcut: ["Meta+Shift+H"],
   keywords: "hidden visibility toggle",
-  visible: ({ stores }) =>
-    stores.collections.orderedData.some((c) => c.hidden),
+  visible: ({ stores }) => stores.collections.orderedData.some((c) => c.hidden),
   perform: ({ stores }) => {
     stores.ui.toggleShowHiddenCollections();
   },

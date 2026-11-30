@@ -1,9 +1,10 @@
 import crypto from "node:crypto";
-import type { Context, Next } from "koa";
+import type { Next } from "koa";
 import helmet from "koa-helmet";
 import { asyncNoop } from "es-toolkit";
 import { uniq } from "es-toolkit/compat";
 import env from "@server/env";
+import type { AppContext } from "@server/types";
 
 const getBucketOrigins = (): string[] => {
   if (env.AWS_S3_ACCELERATE_URL) {
@@ -59,7 +60,7 @@ interface CSPOptions {
  * @param ctx The Koa context of the current request.
  * @param sources The origins to allow.
  */
-export function allowScriptSrc(ctx: Context, sources: string[]) {
+export function allowScriptSrc(ctx: AppContext, sources: string[]) {
   ctx.state.cspScriptSrc = [...(ctx.state.cspScriptSrc ?? []), ...sources];
 }
 
@@ -70,8 +71,19 @@ export function allowScriptSrc(ctx: Context, sources: string[]) {
  * @param ctx The Koa context of the current request.
  * @param sources The origins to allow.
  */
-export function allowStyleSrc(ctx: Context, sources: string[]) {
+export function allowStyleSrc(ctx: AppContext, sources: string[]) {
   ctx.state.cspStyleSrc = [...(ctx.state.cspStyleSrc ?? []), ...sources];
+}
+
+/**
+ * Allow the current response to be rendered in a frame on any origin. Must be
+ * called before the response is sent.
+ *
+ * @param ctx The Koa context of the current request.
+ */
+export function allowFraming(ctx: AppContext) {
+  ctx.state.cspAllowFraming = true;
+  ctx.remove("X-Frame-Options");
 }
 
 /**
@@ -119,7 +131,7 @@ export default function createCSPMiddleware(options?: CSPOptions) {
     objectSrc.push(cloudFrontOrigin);
   }
 
-  return async function cspMiddleware(ctx: Context, next: Next) {
+  return async function cspMiddleware(ctx: AppContext, next: Next) {
     ctx.state.cspNonce = crypto.randomBytes(16).toString("hex");
     ctx.state.cspScriptSrc = [];
     ctx.state.cspStyleSrc = [];
@@ -158,11 +170,11 @@ export default function createCSPMiddleware(options?: CSPOptions) {
           // Do not use connect-src: because self + websockets does not work in
           // Safari, ref: https://bugs.webkit.org/show_bug.cgi?id=201591
           connectSrc: ["*"],
+          ...(ctx.state.cspAllowFraming ? {} : { frameAncestors: ["'self'"] }),
         };
 
         // Helmet's default directives are not merged in, they include
-        // frame-ancestors and form-action restrictions that break embeds and
-        // OAuth redirects.
+        // form-action restrictions that break OAuth redirects.
         await helmet.contentSecurityPolicy({ useDefaults: false, directives })(
           ctx,
           asyncNoop

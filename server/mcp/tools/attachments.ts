@@ -35,7 +35,9 @@ export function attachmentTools(server: McpServer, scopes: string[]) {
         description:
           "Requests a pre-signed upload URL. Use the returned uploadUrl and form fields to upload a file directly via a multipart POST request (e.g. with curl). The returned attachment URL is returned for use in documents.",
         annotations: {
+          destructiveHint: false,
           idempotentHint: false,
+          openWorldHint: false,
           readOnlyHint: false,
         },
         inputSchema: z.object({
@@ -58,7 +60,7 @@ export function attachmentTools(server: McpServer, scopes: string[]) {
         async ({ contentType, name, size }, extra) => {
           try {
             const ctx = buildAPIContext(extra);
-            const { user } = ctx.state.auth;
+            const { user } = ctx.auth;
             const team = await Team.findByPk(user.teamId, {
               rejectOnEmpty: true,
             });

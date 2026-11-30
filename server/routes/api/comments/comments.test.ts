@@ -296,6 +296,29 @@ describe("#comments.list", () => {
     expect(body.pagination.total).toEqual(1);
   });
 
+  it("should not return comments in a private collection for an admin who is not a member", async () => {
+    const admin = await buildAdmin();
+    const collection = await buildCollection({
+      teamId: admin.teamId,
+      permission: null,
+    });
+    const document = await buildDocument({
+      teamId: admin.teamId,
+      collectionId: collection.id,
+    });
+    await buildComment({
+      userId: document.createdById,
+      documentId: document.id,
+    });
+    const res = await server.post("/api/comments.list", admin, {
+      body: {
+        collectionId: collection.id,
+      },
+    });
+
+    expect(res.status).toEqual(403);
+  });
+
   it("should return unresolved comments for a parentCommentId", async () => {
     const team = await buildTeam();
     const user = await buildUser({ teamId: team.id });
@@ -472,6 +495,36 @@ describe("#comments.create", () => {
     expect(body.policies[0].abilities.read).toBeTruthy();
     expect(body.policies[0].abilities.update).toBeTruthy();
     expect(body.policies[0].abilities.delete).toBeTruthy();
+  });
+
+  it("should not allow replying to a reply", async () => {
+    const team = await buildTeam();
+    const user = await buildUser({ teamId: team.id });
+    const document = await buildDocument({
+      userId: user.id,
+      teamId: user.teamId,
+    });
+    const thread = await buildComment({
+      userId: user.id,
+      documentId: document.id,
+    });
+    const reply = await buildComment({
+      userId: user.id,
+      documentId: document.id,
+      parentCommentId: thread.id,
+    });
+
+    const res = await server.post("/api/comments.create", user, {
+      body: {
+        documentId: document.id,
+        parentCommentId: reply.id,
+        data: thread.data,
+      },
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(400);
+    expect(body.message).toEqual("Cannot reply to a reply");
   });
 
   it("should create a comment from markdown text", async () => {
@@ -899,6 +952,7 @@ describe("#comments.create", () => {
 
       await documentCollaborativeUpdater({
         documentId: document.id,
+        stateGeneration: 0,
         ydoc,
         collaborators: { ids: [user.id] },
         isLastConnection: true,
