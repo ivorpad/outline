@@ -16,10 +16,21 @@ import SidebarDisclosureContext, {
 } from "./SidebarDisclosureContext";
 import Relative from "./Relative";
 import { useSidebarContext } from "./SidebarContext";
+import { childDepthFor, indentForDepth } from "./SidebarLink";
+import NestedCollections from "./NestedCollections";
+import {
+  useChildCollections,
+  useCollectionTreeMove,
+  useContainsActiveCollection,
+} from "../hooks/useNestedCollections";
 
 type Props = {
   collection: Collection;
   belowCollection: Collection | void;
+  /** Fork: indentation depth, set for nested collections. */
+  depth?: number;
+  /** Fork: the collection this row is shown under, null at the top level. */
+  parentCollectionId?: string | null;
 };
 
 interface CollectionDragItem {
@@ -28,10 +39,18 @@ interface CollectionDragItem {
   icon: React.ReactNode;
 }
 
-function DraggableCollectionLink({ collection, belowCollection }: Props) {
+function DraggableCollectionLink({
+  collection,
+  belowCollection,
+  depth = 0,
+  parentCollectionId = null,
+}: Props) {
   const activeSidebarContext = useActiveSidebarContext() ?? "collections";
   const sidebarContext = useSidebarContext();
-  const { ui, policies, collections } = useStores();
+  const { ui } = useStores();
+  // Fork: nested collections, see FORK.md.
+  const childCollections = useChildCollections(collection);
+  const { canMoveTo, move } = useCollectionTreeMove();
   // Computed so that only the collections that become active or inactive
   // re-render when navigating.
   const isActiveCollection = useComputed(
@@ -42,8 +61,11 @@ function DraggableCollectionLink({ collection, belowCollection }: Props) {
     () => (isActiveCollection ? ui.activeDocumentId : undefined),
     [isActiveCollection, ui]
   );
+  // Fork: a collection expands when a collection nested in it is active.
+  const containsActiveCollection = useContainsActiveCollection(collection);
   const [expanded, setExpanded] = useState(
-    isActiveCollection && sidebarContext === activeSidebarContext
+    (isActiveCollection || containsActiveCollection) &&
+      sidebarContext === activeSidebarContext
   );
   const belowCollectionIndex = belowCollection ? belowCollection.index : null;
 
@@ -61,15 +83,16 @@ function DraggableCollectionLink({ collection, belowCollection }: Props) {
   >({
     accept: "collection",
     drop: (item) => {
-      void collections.move(
+      move(
         item.id,
-        fractionalIndex(collection.index, belowCollectionIndex)
+        fractionalIndex(collection.index, belowCollectionIndex),
+        parentCollectionId
       );
     },
     canDrop: (item) =>
       collection.id !== item.id &&
       (!belowCollection || item.id !== belowCollection.id) &&
-      !!policies.abilities(item.id).move,
+      canMoveTo(item.id, parentCollectionId),
     collect: (monitor) => ({
       isCollectionDropping: monitor.isOver(),
       isDraggingAnyCollection: monitor.canDrop(),
@@ -89,11 +112,15 @@ function DraggableCollectionLink({ collection, belowCollection }: Props) {
   // If the current collection is active and relevant to the sidebar section we
   // are in then expand it automatically
   useEffect(() => {
-    if (isActiveCollection && sidebarContext === activeSidebarContext) {
+    if (
+      (isActiveCollection || containsActiveCollection) &&
+      sidebarContext === activeSidebarContext
+    ) {
       setExpanded(true);
     }
   }, [
     isActiveCollection,
+    containsActiveCollection,
     activeDocumentId,
     sidebarContext,
     activeSidebarContext,
@@ -112,6 +139,8 @@ function DraggableCollectionLink({ collection, belowCollection }: Props) {
   );
 
   const displayChildDocuments = expanded && !isDragging;
+  const showChildCollections =
+    displayChildDocuments && childCollections.length > 0;
 
   return (
     <SidebarDisclosureContext.Provider value={disclosureEvent}>
@@ -125,6 +154,15 @@ function DraggableCollectionLink({ collection, belowCollection }: Props) {
           expanded={displayChildDocuments}
           onDisclosureClick={handleDisclosureClick}
           isDraggingAnyCollection={isDraggingAnyCollection}
+          depth={depth}
+          nestedCollections={
+            showChildCollections ? (
+              <NestedCollections
+                parent={collection}
+                depth={childDepthFor(depth)}
+              />
+            ) : undefined
+          }
         />
       </Draggable>
       <Relative>
@@ -132,6 +170,15 @@ function DraggableCollectionLink({ collection, belowCollection }: Props) {
           <DropCursor
             isActiveDrop={isCollectionDropping}
             innerRef={dropToReorderCollection}
+            indent={depth ? indentForDepth(depth) : 0}
+            // Without documents in between, the cursor below the last child
+            // collection shares this band. Pointing right of the child
+            // indent picks the child level.
+            hitWidth={
+              showChildCollections && !collection.hasDocuments
+                ? indentForDepth(childDepthFor(depth))
+                : undefined
+            }
           />
         )}
       </Relative>
