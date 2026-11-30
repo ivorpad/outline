@@ -290,6 +290,16 @@ class Collection extends ParanoidModel<
   @Column(DataType.BOOLEAN)
   hidden: boolean;
 
+  /**
+   * The collection this collection is nested under. A nested collection takes
+   * its workspace permission and its memberships from the parent, see
+   * `collectionNester`.
+   */
+  @AllowNull
+  @ForeignKey(() => Collection)
+  @Column(DataType.UUID)
+  parentCollectionId: string | null;
+
   @Default({ field: "title", direction: "asc" })
   @Column({
     type: DataType.JSONB,

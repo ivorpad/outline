@@ -170,7 +170,11 @@ class UserMembership extends IdModel<
 
     return this.findOne({
       ...options,
-      where: collectionId ? { userId, collectionId } : { userId, documentId },
+      where: collectionId
+        ? // Fork: a copy inherited by a nested collection is not the membership
+          // of the collection itself, see collectionAccessInheritor.
+          { userId, collectionId, sourceId: null }
+        : { userId, documentId },
       lock: options.transaction.LOCK.NO_KEY_UPDATE,
     });
   }

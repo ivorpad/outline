@@ -162,7 +162,11 @@ class GroupMembership extends ParanoidModel<
 
     return this.findOne({
       ...options,
-      where: collectionId ? { groupId, collectionId } : { groupId, documentId },
+      where: collectionId
+        ? // Fork: a copy inherited by a nested collection is not the membership
+          // of the collection itself, see collectionAccessInheritor.
+          { groupId, collectionId, sourceId: null }
+        : { groupId, documentId },
       lock: options.transaction.LOCK.NO_KEY_UPDATE,
     });
   }

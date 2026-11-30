@@ -62,6 +62,7 @@ export default async function presentCollection(
     res.index = collection.index;
     res.sharing = collection.sharing;
     res.hidden = collection.hidden;
+    res.parentCollectionId = collection.parentCollectionId;
     res.commenting = collection.commenting;
     res.templateManagement = collection.templateManagement;
     res.permission = collection.permission;

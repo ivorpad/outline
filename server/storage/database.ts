@@ -23,6 +23,7 @@ import type Model from "@server/models/base/Model";
 import Logger from "../logging/Logger";
 import Metrics from "../logging/Metrics";
 import * as models from "../models";
+import { registerNestedCollectionHooks } from "../models/hooks/nestedCollections";
 import { requestContext } from "./requestContext";
 import { getConnectionName } from "./utils";
 
@@ -480,6 +481,9 @@ export function monkeyPatchSequelizeErrorsForTests(instance: Sequelize) {
 }
 
 export const sequelize = createDatabaseInstance(databaseConfig, models);
+
+// Fork: keeps the access of nested collections in step, see FORK.md.
+registerNestedCollectionHooks();
 
 /**
  * Read-only database connection for read replicas.

@@ -327,8 +327,14 @@ export const CollectionsMoveSchema = BaseSchema.extend({
       .regex(ValidateIndex.regex, { message: ValidateIndex.message })
       .max(ValidateIndex.maxLength, {
         message: `Must be ${ValidateIndex.maxLength} or fewer characters long`,
-      }),
-  }),
+      })
+      .optional(),
+    /** Fork: the collection to nest under, null moves it to the top level. */
+    parentCollectionId: z.uuid().nullish(),
+  }).refine(
+    (body) => body.index !== undefined || body.parentCollectionId !== undefined,
+    { message: "index or parentCollectionId is required" }
+  ),
 });
 
 export type CollectionsMoveReq = z.infer<typeof CollectionsMoveSchema>;
