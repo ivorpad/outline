@@ -1,3 +1,4 @@
+import { CollectionPermission } from "@shared/types";
 import { vi } from "vitest";
 import stores from "~/stores";
 import { client } from "~/utils/ApiClient";
@@ -124,14 +125,14 @@ describe("CollectionsStore nested collections", () => {
       id: "direct",
       userId: "user",
       collectionId: "nested",
-      permission: "read",
+      permission: CollectionPermission.Read,
       sourceId: null,
     });
     stores.memberships.add({
       id: "inherited",
       userId: "user",
       collectionId: "nested",
-      permission: "read_write",
+      permission: CollectionPermission.ReadWrite,
       sourceId: "parent-membership",
     });
     post.mockResolvedValueOnce({ success: true });
