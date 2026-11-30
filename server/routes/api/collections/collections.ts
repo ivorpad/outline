@@ -20,6 +20,7 @@ import auth from "@server/middlewares/authentication";
 import { rateLimiter } from "@server/middlewares/rateLimiter";
 import { transaction } from "@server/middlewares/transaction";
 import validate from "@server/middlewares/validate";
+import collectionNester from "@server/commands/collectionNester";
 import {
   Collection,
   UserMembership,
@@ -313,7 +314,8 @@ router.post(
     authorize(user, "read", group);
 
     const [membership] = await collection.$get("groupMemberships", {
-      where: { groupId },
+      // Fork: memberships inherited from a parent collection are removed there.
+      where: { groupId, sourceId: null },
       transaction,
     });
 
@@ -421,7 +423,8 @@ router.post(
       await collection.addOwner(ctx, userId);
 
       const ownerMembership = await UserMembership.findOne({
-        where: { collectionId: collection.id, userId },
+        // Fork: not a copy inherited from a parent collection, see FORK.md.
+        where: { collectionId: collection.id, userId, sourceId: null },
         transaction,
         rejectOnEmpty: true,
       });
@@ -498,7 +501,8 @@ router.post(
     authorize(actor, "read", user);
 
     const [membership] = await collection.$get("memberships", {
-      where: { userId },
+      // Fork: memberships inherited from a parent collection are removed there.
+      where: { userId, sourceId: null },
       transaction,
     });
     if (!membership) {
@@ -1015,7 +1019,7 @@ router.post(
   transaction(),
   async (ctx: Context<T.CollectionsMoveReq>) => {
     const { transaction } = ctx;
-    const { id, index } = ctx.input.body;
+    const { id, index, parentCollectionId } = ctx.input.body;
     const { user } = ctx.auth;
 
     let collection = await Collection.findByPk(id, {
@@ -1024,18 +1028,43 @@ router.post(
     });
     authorize(user, "move", collection);
 
-    collection = await collection.updateWithCtx(
-      ctx,
-      { index },
-      {
-        name: "move",
+    // Fork: nest the collection under another one, or move it back to the
+    // top level. See FORK.md.
+    if (
+      parentCollectionId !== undefined &&
+      parentCollectionId !== collection.parentCollectionId
+    ) {
+      const parent = parentCollectionId
+        ? await Collection.findByPk(parentCollectionId, {
+            userId: user.id,
+            transaction,
+          })
+        : null;
+      if (parentCollectionId) {
+        authorize(user, "update", parent);
       }
-    );
+      collection = await collectionNester(
+        toHookContext(ctx),
+        collection,
+        parent
+      );
+    }
+
+    if (index !== undefined) {
+      collection = await collection.updateWithCtx(
+        ctx,
+        { index },
+        {
+          name: "move",
+        }
+      );
+    }
 
     ctx.body = {
       success: true,
       data: {
         index: collection.index,
+        parentCollectionId: collection.parentCollectionId,
       },
     };
   }

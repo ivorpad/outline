@@ -25,6 +25,12 @@ class Membership extends Model {
 
   @observable
   permission: CollectionPermission;
+
+  /**
+   * Fork: set when the membership was copied from the parent of a nested
+   * collection, see FORK.md.
+   */
+  sourceId?: string | null;
 }
 
 export default Membership;

@@ -1,6 +1,7 @@
 import { observer } from "mobx-react";
 import * as React from "react";
 import { useHistory } from "react-router-dom";
+import { mergeRefs } from "react-merge-refs";
 import { UserPreference } from "@shared/types";
 import { ProsemirrorDataHelper } from "@shared/utils/ProsemirrorDataHelper";
 import type Collection from "~/models/Collection";
@@ -14,6 +15,7 @@ import * as Scenes from "~/routes/scenes";
 import useBoolean from "~/hooks/useBoolean";
 import { documentEditPath } from "~/utils/routeHelpers";
 import { useDropToChangeCollection } from "../hooks/useDragAndDrop";
+import { useDropToNestCollection } from "../hooks/useNestedCollections";
 import CollectionLinkChildren from "./CollectionLinkChildren";
 import CollectionRow from "./CollectionRow";
 import { useSidebarContext } from "./SidebarContext";
@@ -25,6 +27,8 @@ type Props = {
   isDraggingAnyCollection?: boolean;
   depth?: number;
   onClick?: () => void;
+  /** Fork: child collections, shown above the documents. */
+  nestedCollections?: React.ReactNode;
 };
 
 const CollectionLink: React.FC<Props> = ({
@@ -34,6 +38,7 @@ const CollectionLink: React.FC<Props> = ({
   isDraggingAnyCollection,
   depth,
   onClick,
+  nestedCollections,
 }: Props) => {
   const [menuOpen, handleMenuOpen, handleMenuClose] = useBoolean();
   const { documents } = useStores();
@@ -57,9 +62,18 @@ const CollectionLink: React.FC<Props> = ({
   }, [expanded, onDisclosureClick]);
 
   const parentRef = React.useRef<HTMLDivElement>(null);
-  const [{ isOver, canDrop }, dropRef] = useDropToChangeCollection(
+  const [{ isOver, canDrop }, dropDocumentRef] = useDropToChangeCollection(
     collection,
     handleExpand
+  );
+  // Fork: dropping a collection on the row nests it, see FORK.md.
+  const [{ isOverNest }, dropCollectionRef] = useDropToNestCollection(
+    collection,
+    handleExpand
+  );
+  const dropRef = React.useMemo(
+    () => mergeRefs<HTMLDivElement>([dropDocumentRef, dropCollectionRef]),
+    [dropDocumentRef, dropCollectionRef]
   );
 
   const handlePrefetch = React.useCallback(() => {
@@ -126,7 +140,7 @@ const CollectionLink: React.FC<Props> = ({
       onCreateChild={handleNewDoc}
       parentRef={parentRef}
       dropRef={dropRef}
-      isActiveDropTarget={isOver && canDrop}
+      isActiveDropTarget={(isOver && canDrop) || isOverNest}
     >
       {(newChild) => (
         <CollectionLinkChildren
@@ -135,7 +149,12 @@ const CollectionLink: React.FC<Props> = ({
           depth={depth}
           prefetchDocument={documents.prefetchDocument}
         >
-          {newChild}
+          {newChild || nestedCollections ? (
+            <>
+              {newChild}
+              {nestedCollections}
+            </>
+          ) : undefined}
         </CollectionLinkChildren>
       )}
     </CollectionRow>

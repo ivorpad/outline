@@ -12,6 +12,7 @@ import { useActiveSidebarContext } from "~/hooks/useActiveSidebarContext";
 import useStores from "~/hooks/useStores";
 import { useDropRef } from "~/components/DragAndDrop";
 import type { DragObject } from "../hooks/useDragAndDrop";
+import { useCollectionTreeMove } from "../hooks/useNestedCollections";
 import DraggableCollectionLink from "./DraggableCollectionLink";
 import DropCursor from "./DropCursor";
 import Header from "./Header";
@@ -26,17 +27,19 @@ import usePolicy from "~/hooks/usePolicy";
 const headerActions = [createCollection];
 
 function Collections() {
-  const { auth, collections, policies, ui } = useStores();
+  const { auth, collections, ui } = useStores();
   const activeSidebarContext = useActiveSidebarContext() ?? "collections";
   const { t } = useTranslation();
   const can = usePolicy(auth.team?.id);
+  // Fork: only the top level of nested collections, see FORK.md.
   const orderedCollections = useMemo(
     () =>
       ui.showHiddenCollections
-        ? collections.allActive
-        : collections.allActive.filter((c) => !c.hidden),
-    [collections.allActive, ui.showHiddenCollections]
+        ? collections.rootCollections
+        : collections.rootCollections.filter((c) => !c.hidden),
+    [collections.rootCollections, ui.showHiddenCollections]
   );
+  const { canMoveTo, move } = useCollectionTreeMove();
 
   const params = useMemo(
     () => ({
@@ -51,14 +54,10 @@ function Collections() {
   ] = useDropRef({
     accept: "collection",
     drop: async (item: DragObject) => {
-      void collections.move(
-        item.id,
-        fractionalIndex(null, orderedCollections[0].index)
-      );
+      move(item.id, fractionalIndex(null, orderedCollections[0].index), null);
     },
     canDrop: (item) =>
-      item.id !== orderedCollections[0]?.id &&
-      !!policies.abilities(item.id).move,
+      item.id !== orderedCollections[0]?.id && canMoveTo(item.id, null),
     collect: (monitor) => ({
       isCollectionDropping: monitor.isOver(),
       isDraggingAnyCollection: monitor.canDrop(),

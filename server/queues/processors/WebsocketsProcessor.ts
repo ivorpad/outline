@@ -465,6 +465,9 @@ export default class WebsocketsProcessor {
           .emit("collections.update_index", {
             collectionId: event.collectionId,
             index: event.changes?.attributes.index,
+            // Fork: set when the collection was nested or moved to the top
+            // level, undefined when only the order changed.
+            parentCollectionId: event.changes?.attributes.parentCollectionId,
           });
       }
 

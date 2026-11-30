@@ -71,7 +71,11 @@ export default class MembershipsStore extends Store<Membership> {
       id: collectionId,
       userId,
     });
-    this.removeAll({ userId, collectionId });
+    // Fork: a membership inherited from a parent collection stays, see FORK.md.
+    this.removeAll(
+      (m) =>
+        m.userId === userId && m.collectionId === collectionId && !m.sourceId
+    );
 
     // Removing access also removes the user from the owners on the server.
     const collection = this.rootStore.collections.get(collectionId);

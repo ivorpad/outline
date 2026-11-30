@@ -86,6 +86,13 @@ export default class Collection extends ParanoidModel {
   @observable
   hidden: boolean;
 
+  /**
+   * Fork: the collection this one is nested under, null at the top level.
+   * Changed through CollectionsStore.move, see FORK.md.
+   */
+  @observable
+  parentCollectionId: string | null = null;
+
   /** The sort index for the collection. */
   @Field
   @observable

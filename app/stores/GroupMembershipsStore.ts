@@ -102,10 +102,11 @@ export default class GroupMembershipsStore extends Store<GroupMembership> {
 
     this.removeAll(
       collectionId
-        ? {
-            collectionId,
-            groupId,
-          }
+        ? // Fork: a membership inherited from a parent collection stays.
+          (m) =>
+            m.collectionId === collectionId &&
+            m.groupId === groupId &&
+            !m.sourceId
         : {
             documentId,
             groupId,

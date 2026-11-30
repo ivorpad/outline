@@ -22,6 +22,10 @@ import {
   openCollectionInSplit,
   sortCollection,
 } from "~/actions/definitions/collections";
+import {
+  moveCollectionToTopLevel,
+  nestCollection,
+} from "~/actions/definitions/nestedCollections";
 import { renameActionFactory } from "~/actions/definitions/common";
 import { ActiveCollectionSection } from "~/actions/sections";
 
@@ -56,6 +60,8 @@ export function useCollectionMenuAction({ collectionId, onRename }: Props) {
       createTemplate,
       duplicateCollection,
       sortCollection,
+      nestCollection,
+      moveCollectionToTopLevel,
       exportCollection,
       archiveCollection,
       openCollectionInSplit,
