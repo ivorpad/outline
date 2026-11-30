@@ -62,6 +62,7 @@ async function publish(
     modelId: string;
     userId?: string;
     data?: Record<string, unknown>;
+    changes?: PermissionChange;
   }
 ) {
   await Event.create(
@@ -75,6 +76,27 @@ async function publish(
     },
     { transaction: context.transaction }
   );
+}
+
+type PermissionChange = {
+  attributes: { permission: string };
+  previous: { permission: string | null };
+};
+
+/**
+ * Returns the changes of a permission in the shape of `previousChangeset`, so
+ * that processors which look at `event.changes`, such as the collaboration
+ * authorization, see that the access of the user changed.
+ *
+ * @param previous the permission before, or null for a new copy.
+ * @param permission the permission after.
+ * @returns the changes to store on the event.
+ */
+function permissionChange(
+  previous: string | null,
+  permission: string
+): PermissionChange {
+  return { attributes: { permission }, previous: { permission: previous } };
 }
 
 async function invalidateCollectionIds(
@@ -326,11 +348,14 @@ async function syncChild(
         modelId: created.id,
         userId: created.userId,
         // Not new, so that no "added to collection" notification is sent
-        // for every nested collection.
+        // for every nested collection. The changes make the collaboration
+        // server re-check connections, as it does for a new membership.
         data: { isNew: false },
+        changes: permissionChange(null, created.permission),
       });
       await invalidateCollectionIds(context, created.userId);
     } else if (copy.permission !== source.permission) {
+      const previous = copy.permission;
       copy.permission = source.permission;
       await copy.save({ transaction, hooks: false });
       await publish(context, child, {
@@ -338,6 +363,9 @@ async function syncChild(
         modelId: copy.id,
         userId: copy.userId,
         data: { isNew: false },
+        // Without the changes a downgrade would leave open collaboration
+        // connections able to edit, see CollaborationAuthorizationProcessor.
+        changes: permissionChange(previous, copy.permission),
       });
       await invalidateCollectionIds(context, copy.userId);
     }
@@ -373,14 +401,17 @@ async function syncChild(
         name: "collections.add_group",
         modelId: created.groupId,
         data: { membershipId: created.id, isNew: false },
+        changes: permissionChange(null, created.permission),
       });
     } else if (copy.permission !== source.permission) {
+      const previous = copy.permission;
       copy.permission = source.permission;
       await copy.save({ transaction, hooks: false });
       await publish(context, child, {
         name: "collections.add_group",
         modelId: copy.groupId,
         data: { membershipId: copy.id, isNew: false },
+        changes: permissionChange(previous, copy.permission),
       });
     }
   }
