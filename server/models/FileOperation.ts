@@ -6,6 +6,7 @@ import type {
   NonNullFindOptions,
   WhereOptions,
 } from "sequelize";
+import { truncate } from "es-toolkit/compat";
 import { EmptyResultError, Op } from "sequelize";
 import {
   ForeignKey,
@@ -25,7 +26,7 @@ import {
   FileOperationType,
 } from "@shared/types";
 import FileStorage from "@server/storage/files";
-import type { APIContext } from "@server/types";
+import type { Context } from "@server/types";
 import { ValidateKey } from "@server/validation";
 import Collection from "./Collection";
 import Document from "./Document";
@@ -154,10 +155,10 @@ class FileOperation extends ParanoidModel<
    * @returns the new file operation with its source associations set.
    */
   static async createExport(
-    ctx: APIContext,
+    ctx: Context,
     options: CreateExportOptions
   ): Promise<FileOperation> {
-    const { user } = ctx.state.auth;
+    const { user } = ctx.auth;
     const format = options.format ?? FileOperationFormat.MarkdownZip;
 
     // The owner is stored on the export, as a document can move out of the
@@ -170,7 +171,7 @@ class FileOperation extends ParanoidModel<
       ? await Collection.unscoped().findOne({
           attributes: ["ownerId"],
           where: { id: sourceCollectionId },
-          transaction: ctx.state.transaction,
+          transaction: ctx.transaction,
         })
       : null;
     const personalOwnerId = sourceCollection?.ownerId ?? undefined;
@@ -410,8 +411,9 @@ class FileOperation extends ParanoidModel<
     teamId: string;
     format: FileOperationFormat;
   }) {
+    const prefix = truncate(name, { length: 100, omission: "" });
     const fileName = ValidateKey.sanitizeSegment(
-      `${name}-export.${format.replace(/outline-/, "")}.zip`
+      `${prefix}-export.${format.replace(/outline-/, "")}.zip`
     );
 
     return `${Buckets.uploads}/${teamId}/${uuidv4()}/${fileName}`;

@@ -1,14 +1,23 @@
+import { groupBy } from "es-toolkit";
 import type { Transaction } from "sequelize";
 import { Document, GroupMembership, UserMembership } from "@server/models";
 import { sequelize } from "@server/storage/database";
-import type { DocumentMovedEvent, Event } from "@server/types";
+import type { DocumentEvent, DocumentMovedEvent, Event } from "@server/types";
 import BaseProcessor from "./BaseProcessor";
 import { Op } from "sequelize";
 
+/**
+ * Rebuilds the sourced memberships of a document and its children after the
+ * document changes place, through a move or a restore.
+ */
 export default class DocumentMovedProcessor extends BaseProcessor {
-  static applicableEvents: Event["name"][] = ["documents.move"];
+  static applicableEvents: Event["name"][] = [
+    "documents.move",
+    "documents.restore",
+    "documents.unarchive",
+  ];
 
-  async perform(event: DocumentMovedEvent) {
+  async perform(event: DocumentMovedEvent | DocumentEvent) {
     await sequelize.transaction(async (transaction) => {
       const document = await Document.findByPk(event.documentId, {
         transaction,
@@ -22,6 +31,19 @@ export default class DocumentMovedProcessor extends BaseProcessor {
         { transaction }
       );
       const documentIds = [document.id, ...childDocumentIds];
+
+      // Load the subtree once so that the published children of each
+      // membership document are found without a query per membership.
+      const documents = await Document.unsafeFindAll({
+        scope: null,
+        attributes: ["id", "parentDocumentId", "publishedAt"],
+        where: { id: documentIds },
+        transaction,
+      });
+      const documentsByParentId = groupBy(
+        documents,
+        (doc) => doc.parentDocumentId ?? ""
+      );
 
       // If there are any sourced memberships for this document, we need to go to the source
       // memberships and recalculate the membership for the user or group.
@@ -65,16 +87,26 @@ export default class DocumentMovedProcessor extends BaseProcessor {
       await this.recalculateUserMemberships(
         parentDocumentUserMemberships,
         transaction,
+        documentsByParentId,
         document.id
       );
       await this.recalculateGroupMemberships(
         parentDocumentGroupMemberships,
         transaction,
+        documentsByParentId,
         document.id
       );
 
-      await this.recalculateUserMemberships(ownUserMemberships, transaction);
-      await this.recalculateGroupMemberships(ownGroupMemberships, transaction);
+      await this.recalculateUserMemberships(
+        ownUserMemberships,
+        transaction,
+        documentsByParentId
+      );
+      await this.recalculateGroupMemberships(
+        ownGroupMemberships,
+        transaction,
+        documentsByParentId
+      );
     });
   }
 
@@ -106,31 +138,77 @@ export default class DocumentMovedProcessor extends BaseProcessor {
 
   private async recalculateUserMemberships(
     memberships: UserMembership[],
-    transaction?: Transaction,
+    transaction: Transaction,
+    documentsByParentId: Record<string, Document[]>,
     documentId?: string
   ) {
     await Promise.all(
-      memberships.map((membership) =>
-        UserMembership.createSourcedMemberships(membership, {
+      memberships.map(async (membership) => {
+        const targetDocumentId = documentId ?? membership.documentId;
+        if (!targetDocumentId) {
+          return;
+        }
+
+        await UserMembership.createSourcedMemberships(membership, {
           transaction,
           documentId,
-        })
-      )
+          childDocumentIds: this.getPublishedChildDocumentIds(
+            targetDocumentId,
+            documentsByParentId
+          ),
+        });
+      })
     );
   }
 
   private async recalculateGroupMemberships(
     memberships: GroupMembership[],
-    transaction?: Transaction,
+    transaction: Transaction,
+    documentsByParentId: Record<string, Document[]>,
     documentId?: string
   ) {
     await Promise.all(
-      memberships.map((membership) =>
-        GroupMembership.createSourcedMemberships(membership, {
+      memberships.map(async (membership) => {
+        const targetDocumentId = documentId ?? membership.documentId;
+        if (!targetDocumentId) {
+          return;
+        }
+
+        await GroupMembership.createSourcedMemberships(membership, {
           transaction,
           documentId,
-        })
-      )
+          childDocumentIds: this.getPublishedChildDocumentIds(
+            targetDocumentId,
+            documentsByParentId
+          ),
+        });
+      })
     );
+  }
+
+  /**
+   * Find the published descendants of a document, without passing through
+   * unpublished documents.
+   *
+   * @param documentId the id of the document to start from.
+   * @param documentsByParentId the documents of the subtree, grouped by parent id.
+   * @returns the ids of the published descendant documents.
+   */
+  private getPublishedChildDocumentIds(
+    documentId: string,
+    documentsByParentId: Record<string, Document[]>
+  ): string[] {
+    const result: string[] = [];
+    let parentIds = [documentId];
+
+    while (parentIds.length) {
+      parentIds = parentIds
+        .flatMap((parentId) => documentsByParentId[parentId] ?? [])
+        .filter((doc) => doc.publishedAt)
+        .map((doc) => doc.id);
+      result.push(...parentIds);
+    }
+
+    return result;
   }
 }
